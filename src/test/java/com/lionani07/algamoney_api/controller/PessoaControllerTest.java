@@ -1,9 +1,15 @@
 package com.lionani07.algamoney_api.controller;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.lionani07.algamoney_api.model.Categoria;
 import com.lionani07.algamoney_api.model.Endereco;
+import com.lionani07.algamoney_api.model.Lancamento;
 import com.lionani07.algamoney_api.model.Pessoa;
+import com.lionani07.algamoney_api.model.TipoLancamento;
+import com.lionani07.algamoney_api.repository.CategoriaRepository;
+import com.lionani07.algamoney_api.repository.LancamentoRepository;
 import com.lionani07.algamoney_api.repository.PessoaRepository;
+import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -15,6 +21,8 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.annotation.Transactional;
+import java.math.BigDecimal;
+import java.time.LocalDate;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.*;
@@ -36,6 +44,15 @@ public class PessoaControllerTest {
 
     @Autowired
     private PessoaRepository pessoaRepository;
+
+    @Autowired
+    private CategoriaRepository categoriaRepository;
+
+    @Autowired
+    private LancamentoRepository lancamentoRepository;
+
+    @Autowired
+    private EntityManager entityManager;
 
     private Pessoa pessoaValida;
     private Endereco enderecoValido;
@@ -229,6 +246,48 @@ public class PessoaControllerTest {
                 .andExpect(jsonPath("$.nome").value("João Silva"))
                 .andExpect(jsonPath("$.ativo").value(true))
                 .andExpect(jsonPath("$.endereco.logradouro").value("Rua das Flores"));
+    }
+
+    @Test
+    @DisplayName("Should include pessoa lancamentos without recursive pessoa data")
+    void testPessoaLancamentosSerialization() throws Exception {
+        Categoria categoria = new Categoria();
+        categoria.setNome("Contas");
+        categoria = categoriaRepository.save(categoria);
+
+        Pessoa pessoaSalva = pessoaRepository.save(pessoaValida);
+        Lancamento lancamento = new Lancamento();
+        lancamento.setDescricao("Conta de luz");
+        lancamento.setDataVencimento(LocalDate.of(2026, 12, 10));
+        lancamento.setValor(new BigDecimal("125.50"));
+        lancamento.setTipo(TipoLancamento.DESPESA);
+        lancamento.setCategoria(categoria);
+        lancamento.setPessoa(pessoaSalva);
+        Lancamento lancamentoSalvo = lancamentoRepository.save(lancamento);
+
+        Lancamento segundoLancamento = new Lancamento();
+        segundoLancamento.setDescricao("Conta de água");
+        segundoLancamento.setDataVencimento(LocalDate.of(2026, 12, 15));
+        segundoLancamento.setValor(new BigDecimal("80.00"));
+        segundoLancamento.setTipo(TipoLancamento.DESPESA);
+        segundoLancamento.setCategoria(categoria);
+        segundoLancamento.setPessoa(pessoaSalva);
+        lancamentoRepository.save(segundoLancamento);
+
+        entityManager.flush();
+        entityManager.clear();
+
+        mockMvc.perform(get("/pessoas/{codigo}", pessoaSalva.getCodigo()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.lancamentos", hasSize(2)))
+                .andExpect(jsonPath("$.lancamentos[0].descricao").value("Conta de luz"))
+                .andExpect(jsonPath("$.lancamentos[0].pessoa").doesNotExist());
+
+        mockMvc.perform(get("/lancamentos/{codigo}", lancamentoSalvo.getCodigo()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.pessoa.codigo").value(pessoaSalva.getCodigo()))
+                .andExpect(jsonPath("$.pessoa.lancamentos", hasSize(2)))
+                .andExpect(jsonPath("$.pessoa.lancamentos[0].pessoa").doesNotExist());
     }
 
     @Test
@@ -436,4 +495,3 @@ public class PessoaControllerTest {
                 .andExpect(jsonPath("$.endereco.numero").value("1"));
     }
 }
-
